@@ -57,6 +57,26 @@ class AppStrings {
   String get timeline => isHindi ? 'स्थिति इतिहास' : 'Status Timeline';
   String get addComment => isHindi ? 'टिप्पणी लिखें...' : 'Write a comment...';
   String get voiceToReport => isHindi ? 'बोलकर विवरण लिखें' : 'Speak to fill description';
+  String get myReports => isHindi ? 'मेरी शिकायतें' : 'My Reports';
+  String get nearMe => isHindi ? 'मेरे पास' : 'Near Me';
+  String get shareIssue => isHindi ? 'साझा करें' : 'Share Issue';
+  String get flagIssue => isHindi ? 'स्पैम रिपोर्ट करें' : 'Flag / Report Spam';
+  String get editDraft => isHindi ? 'ड्राफ्ट संपादित करें' : 'Edit Draft';
+  String get camera => isHindi ? 'कैमरा' : 'Camera';
+  String get gallery => isHindi ? 'गैलरी' : 'Gallery';
+  String get issueTitle => isHindi ? 'शिकायत का शीर्षक' : 'Issue Title';
+  String get description => isHindi ? 'विवरण' : 'Description';
+  String get landmark => isHindi ? 'लैंडमार्क (वैकल्पिक)' : 'Landmark (Optional)';
+  String get category => isHindi ? 'श्रेणी' : 'Category';
+  String get nearbyContext => isHindi ? 'पास का स्थान' : 'Nearby';
+  String get updateStatus => isHindi ? 'स्थिति अपडेट करें' : 'Update Status';
+  String get assignCrew => isHindi ? 'टीम नियुक्त करें' : 'Assign Crew';
+  String get checkUpdates => isHindi ? 'अपडेट जाँचें' : 'Check for Updates';
+  String get offlineDrafts => isHindi ? 'ऑफ़लाइन ड्राफ्ट' : 'Offline Drafts';
+  String get retry => isHindi ? 'फिर से प्रयास करें' : 'Retry';
+  String get wakingServer => isHindi
+      ? 'सर्वर शुरू हो रहा है… बस एक पल।'
+      : 'Waking up server… almost ready.';
 }
 
 /// Shared preferences provider — overridden in `main.dart` after `getInstance()`.

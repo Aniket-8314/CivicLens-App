@@ -11,6 +11,7 @@ import '../../../core/utils/app_strings.dart';
 import '../../../core/utils/location_utils.dart';
 import '../../issues/data/issues_repository.dart';
 import '../../issues/models/issue_models.dart';
+import 'widgets/place_search_bar.dart';
 
 /// Interactive clustered OpenStreetMap view (Flutter equivalent of `MapWidget.jsx`).
 class MapScreen extends ConsumerStatefulWidget {
@@ -24,6 +25,7 @@ class _MapScreenState extends ConsumerState<MapScreen> {
   final _mapController = MapController();
   List<IssueModel> _issues = [];
   String? _categoryFilter;
+  LatLng? _searchedPin;
   bool _loading = true;
 
   @override
@@ -173,40 +175,68 @@ class _MapScreenState extends ConsumerState<MapScreen> {
                   ),
                 ),
               ),
+              if (_searchedPin != null)
+                MarkerLayer(
+                  markers: [
+                    Marker(
+                      point: _searchedPin!,
+                      width: 44,
+                      height: 44,
+                      child: const Icon(
+                        Icons.location_pin,
+                        color: AppTheme.accentBlue,
+                        size: 42,
+                      ),
+                    ),
+                  ],
+                ),
             ],
           ),
           Positioned(
             top: 10,
             left: 12,
             right: 12,
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  FilterChip(
-                    label: const Text('All'),
-                    selected: _categoryFilter == null,
-                    onSelected: (_) {
-                      setState(() => _categoryFilter = null);
-                      _loadIssues();
-                    },
-                  ),
-                  const SizedBox(width: 6),
-                  ...kIssueCategories.map(
-                    (cat) => Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: FilterChip(
-                        label: Text(cat),
-                        selected: _categoryFilter == cat,
-                        onSelected: (sel) {
-                          setState(() => _categoryFilter = sel ? cat : null);
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                PlaceSearchBar(
+                  onPlaceSelected: (place) {
+                    final target = LatLng(place.latitude, place.longitude);
+                    setState(() => _searchedPin = target);
+                    _mapController.move(target, 15);
+                  },
+                ),
+                const SizedBox(height: 8),
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      FilterChip(
+                        label: const Text('All'),
+                        selected: _categoryFilter == null,
+                        onSelected: (_) {
+                          setState(() => _categoryFilter = null);
                           _loadIssues();
                         },
                       ),
-                    ),
+                      const SizedBox(width: 6),
+                      ...kIssueCategories.map(
+                        (cat) => Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: FilterChip(
+                            label: Text(cat),
+                            selected: _categoryFilter == cat,
+                            onSelected: (sel) {
+                              setState(() => _categoryFilter = sel ? cat : null);
+                              _loadIssues();
+                            },
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
           ),
           if (_loading)

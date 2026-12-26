@@ -18,14 +18,16 @@ class CivicLensApp extends ConsumerStatefulWidget {
   ConsumerState<CivicLensApp> createState() => _CivicLensAppState();
 }
 
-class _CivicLensAppState extends ConsumerState<CivicLensApp> {
+class _CivicLensAppState extends ConsumerState<CivicLensApp>
+    with WidgetsBindingObserver {
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
-  bool _biometricChecked = false;
+  bool _biometricInFlight = false;
   bool _locked = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.justUpdated) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _messengerKey.currentState?.showSnackBar(
@@ -41,6 +43,27 @@ class _CivicLensAppState extends ConsumerState<CivicLensApp> {
     _checkForAppUpdate();
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final settings = ref.read(appSettingsProvider);
+    final auth = ref.read(authProvider);
+    if (!settings.biometricLockEnabled || !auth.isStaff) return;
+
+    if (state == AppLifecycleState.paused) {
+      if (mounted && !_biometricInFlight) {
+        setState(() => _locked = true);
+      }
+    } else if (state == AppLifecycleState.resumed && _locked) {
+      _maybeLockForStaff();
+    }
+  }
+
   Future<void> _checkForAppUpdate() async {
     final info = await UpdateChecker.checkForUpdate();
     if (!mounted || info == null) return;
@@ -53,23 +76,28 @@ class _CivicLensAppState extends ConsumerState<CivicLensApp> {
   Future<void> _maybeLockForStaff() async {
     final settings = ref.read(appSettingsProvider);
     final auth = ref.read(authProvider);
-    if (!settings.biometricLockEnabled || !auth.isStaff || _biometricChecked) return;
-    _biometricChecked = true;
+    if (!settings.biometricLockEnabled || !auth.isStaff || _biometricInFlight) return;
+    _biometricInFlight = true;
     setState(() => _locked = true);
     try {
       final localAuth = LocalAuthentication();
-      final supported = await localAuth.canCheckBiometrics;
+      final supported = await localAuth.isDeviceSupported();
       if (!supported) {
         if (mounted) setState(() => _locked = false);
         return;
       }
       final ok = await localAuth.authenticate(
         localizedReason: 'Unlock CivicLens Staff Workspace',
-        options: const AuthenticationOptions(biometricOnly: false),
+        options: const AuthenticationOptions(
+          biometricOnly: false, // Allows device PIN / pattern fallback
+          stickyAuth: true,
+        ),
       );
       if (mounted) setState(() => _locked = !ok);
     } catch (_) {
       if (mounted) setState(() => _locked = false);
+    } finally {
+      _biometricInFlight = false;
     }
   }
 
@@ -105,10 +133,7 @@ class _CivicLensAppState extends ConsumerState<CivicLensApp> {
                   const Text('CivicLens is locked'),
                   const SizedBox(height: 12),
                   ElevatedButton(
-                    onPressed: () {
-                      _biometricChecked = false;
-                      _maybeLockForStaff();
-                    },
+                    onPressed: _maybeLockForStaff,
                     child: const Text('Unlock'),
                   ),
                 ],

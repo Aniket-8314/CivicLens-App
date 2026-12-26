@@ -9,6 +9,8 @@ import '../../../core/config/app_config.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_strings.dart';
+import '../../../core/utils/location_utils.dart';
+import '../../../core/widgets/slow_load_notice.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../data/issues_repository.dart';
 import '../models/issue_models.dart';
@@ -35,6 +37,10 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   int _draftCount = 0;
   String? _selectedCategory;
   String? _selectedStatus;
+  bool _myReportsOnly = false;
+  double? _radiusMeters; // null = All, 1000 = 1 km, 5000 = 5 km
+  double? _userLat;
+  double? _userLng;
   String _sort = 'priority';
   bool _loading = true;
   bool _loadingMore = false;
@@ -177,15 +183,72 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     }
   }
 
+  Future<void> _setRadiusFilter(double? meters) async {
+    if (meters == null) {
+      setState(() => _radiusMeters = null);
+      return;
+    }
+    if (_userLat == null || _userLng == null) {
+      try {
+        final loc = await LocationUtils.getCurrentLocation(reverseGeocode: false);
+        if (!mounted) return;
+        setState(() {
+          _userLat = loc.latitude;
+          _userLng = loc.longitude;
+          _radiusMeters = meters;
+        });
+      } catch (e) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(e.toString().replaceFirst('Exception: ', ''))),
+          );
+        }
+      }
+      return;
+    }
+    setState(() => _radiusMeters = meters);
+  }
+
+  double? _distanceFor(IssueModel issue) {
+    if (_userLat == null || _userLng == null) return null;
+    return LocationUtils.distanceMeters(_userLat!, _userLng!, issue.latitude, issue.longitude);
+  }
+
   @override
   Widget build(BuildContext context) {
     final s = ref.watch(appStringsProvider);
+    final auth = ref.watch(authProvider);
+
+    final visibleIssues = _issues.where((issue) {
+      if (_myReportsOnly && (auth.user == null || issue.reporterId != auth.user!.id)) {
+        return false;
+      }
+      if (_radiusMeters != null) {
+        final dist = _distanceFor(issue);
+        if (dist != null && dist > _radiusMeters!) return false;
+      }
+      return true;
+    }).toList();
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(
-          s.appName,
-          style: const TextStyle(fontWeight: FontWeight.w900),
+        title: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: Image.asset(
+                'assets/icon/civiclens_logo.png',
+                width: 28,
+                height: 28,
+                fit: BoxFit.cover,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Text(
+              s.appName,
+              style: const TextStyle(fontWeight: FontWeight.w900),
+            ),
+          ],
         ),
         actions: [
           PopupMenuButton<String>(
@@ -318,28 +381,51 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               child: Row(
-                children: kIssueStatuses
-                    .map(
-                      (st) => Padding(
-                        padding: const EdgeInsets.only(right: 6),
-                        child: ChoiceChip(
-                          label: Text(st, style: const TextStyle(fontSize: 12)),
-                          selected: _selectedStatus == st,
-                          onSelected: (selected) {
-                            setState(() => _selectedStatus = selected ? st : null);
-                            _loadInitial();
-                          },
-                        ),
+                children: [
+                  if (auth.isLoggedIn) ...[
+                    FilterChip(
+                      avatar: const Icon(Icons.person_pin_circle_outlined, size: 16),
+                      label: Text(s.myReports, style: const TextStyle(fontSize: 12)),
+                      selected: _myReportsOnly,
+                      onSelected: (sel) => setState(() => _myReportsOnly = sel),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  FilterChip(
+                    avatar: const Icon(Icons.near_me_outlined, size: 16),
+                    label: Text('${s.nearMe} 1 km', style: const TextStyle(fontSize: 12)),
+                    selected: _radiusMeters == 1000,
+                    onSelected: (sel) => _setRadiusFilter(sel ? 1000 : null),
+                  ),
+                  const SizedBox(width: 6),
+                  FilterChip(
+                    avatar: const Icon(Icons.near_me_outlined, size: 16),
+                    label: Text('${s.nearMe} 5 km', style: const TextStyle(fontSize: 12)),
+                    selected: _radiusMeters == 5000,
+                    onSelected: (sel) => _setRadiusFilter(sel ? 5000 : null),
+                  ),
+                  const SizedBox(width: 6),
+                  ...kIssueStatuses.map(
+                    (st) => Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(st, style: const TextStyle(fontSize: 12)),
+                        selected: _selectedStatus == st,
+                        onSelected: (selected) {
+                          setState(() => _selectedStatus = selected ? st : null);
+                          _loadInitial();
+                        },
                       ),
-                    )
-                    .toList(),
+                    ),
+                  ),
+                ],
               ),
             ),
             const SizedBox(height: 12),
             if (_loading)
-              const Padding(
-                padding: EdgeInsets.all(40),
-                child: Center(child: CircularProgressIndicator()),
+              Padding(
+                padding: const EdgeInsets.all(40),
+                child: Center(child: SlowLoadNotice(message: s.wakingServer)),
               )
             else if (_error != null)
               Padding(
@@ -348,19 +434,20 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                   children: [
                     Text(_error!, textAlign: TextAlign.center),
                     const SizedBox(height: 12),
-                    ElevatedButton(onPressed: _loadInitial, child: const Text('Retry')),
+                    ElevatedButton(onPressed: _loadInitial, child: Text(s.retry)),
                   ],
                 ),
               )
-            else if (_issues.isEmpty)
+            else if (visibleIssues.isEmpty)
               Padding(
                 padding: const EdgeInsets.all(48),
                 child: Center(child: Text(s.noMatchingIssues)),
               )
             else ...[
-              ..._issues.map(
+              ...visibleIssues.map(
                 (issue) => IssueCard(
                   issue: issue,
+                  distanceMeters: _distanceFor(issue),
                   onTap: () async {
                     await context.push('/issues/${issue.id}');
                     _loadInitial();

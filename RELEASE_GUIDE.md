@@ -45,17 +45,17 @@ For every new update, edit **`pubspec.yaml`** (and matching `AppConfig.appVersio
 version: 1.3.0+5   # Always increase the number after +!
 ```
 
-Build the compact, fast **release APK**:
+Build the compact, obfuscated **release APK** (recommended — cuts size from ~62 MB to ~22 MB per phone and protects Dart code):
 ```powershell
 cd c:\CivicLens-App
-flutter build apk --release --dart-define-from-file=env.json
+flutter build apk --release --split-per-abi --obfuscate --split-debug-info=build/symbols --dart-define-from-file=env.json
 ```
+*(Most modern Android phones use `app-arm64-v8a-release.apk` inside `build\app\outputs\flutter-apk\`. Keep `build\symbols` private to decode crash traces later.)*
 
-Your shareable APK will be at:
-```text
-c:\CivicLens-App\build\app\outputs\flutter-apk\app-release.apk
+Your universal APK (if you prefer one file for all phones) can be built with:
+```powershell
+flutter build apk --release --obfuscate --split-debug-info=build/symbols --dart-define-from-file=env.json
 ```
-*(Optional: rename it to `CivicLens-v1.3.0.apk` before uploading.)*
 
 ---
 

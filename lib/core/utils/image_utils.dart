@@ -4,6 +4,8 @@ import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import '../config/app_config.dart';
+
 /// Compresses an image to JPEG and strips EXIF metadata (camera/GPS privacy),
 /// matching `frontend/src/utils/imageCompression.js`.
 ///
@@ -42,9 +44,16 @@ class ImageUtils {
       keepExif: false, // Privacy: strips raw EXIF camera + GPS tags
     );
 
-    if (result == null) {
-      return savePermanently ? await sourceFile.copy(targetPath) : sourceFile;
+    final outputFile = result == null
+        ? (savePermanently ? await sourceFile.copy(targetPath) : sourceFile)
+        : File(result.path);
+
+    // Client-side size guard matching backend MAX_IMAGE_BYTES (5 MB).
+    final byteCount = await outputFile.length();
+    if (byteCount > AppConfig.maxImageBytes) {
+      final mb = (byteCount / (1024 * 1024)).toStringAsFixed(1);
+      throw Exception('Image is too large ($mb MB). Please choose a smaller photo (max 5 MB).');
     }
-    return File(result.path);
+    return outputFile;
   }
 }

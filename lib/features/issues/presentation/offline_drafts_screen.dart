@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/utils/app_strings.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../data/issues_repository.dart';
 import '../models/issue_models.dart';
@@ -51,11 +52,95 @@ class _OfflineDraftsScreenState extends ConsumerState<OfflineDraftsScreen> {
     }
   }
 
+  Future<void> _editDraft(OfflineDraft draft) async {
+    final titleCtrl = TextEditingController(text: draft.title);
+    final descCtrl = TextEditingController(text: draft.description);
+    final landmarkCtrl = TextEditingController(text: draft.landmark ?? '');
+    var category = draft.category;
+    var severity = draft.severity;
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text(ref.read(appStringsProvider).editDraft),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                TextField(
+                  controller: titleCtrl,
+                  decoration: const InputDecoration(labelText: 'Title'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: descCtrl,
+                  maxLines: 3,
+                  decoration: const InputDecoration(labelText: 'Description'),
+                ),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: landmarkCtrl,
+                  decoration: const InputDecoration(labelText: 'Landmark'),
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  initialValue: category,
+                  decoration: const InputDecoration(labelText: 'Category'),
+                  items: kIssueCategories
+                      .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                      .toList(),
+                  onChanged: (v) {
+                    if (v != null) setDialogState(() => category = v);
+                  },
+                ),
+                Slider(
+                  value: severity.toDouble(),
+                  min: 1,
+                  max: 5,
+                  divisions: 4,
+                  label: 'Severity $severity',
+                  onChanged: (v) => setDialogState(() => severity = v.round()),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            ElevatedButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+          ],
+        ),
+      ),
+    );
+
+    if (saved == true && draft.id != null) {
+      await ref.read(issuesRepositoryProvider).updateOfflineDraft(
+            OfflineDraft(
+              id: draft.id,
+              title: titleCtrl.text.trim(),
+              description: descCtrl.text.trim(),
+              category: category,
+              severity: severity,
+              locationContext: draft.locationContext,
+              landmark: landmarkCtrl.text.trim().isEmpty ? null : landmarkCtrl.text.trim(),
+              reporterContact: draft.reporterContact,
+              latitude: draft.latitude,
+              longitude: draft.longitude,
+              localImagePath: draft.localImagePath,
+              status: 'pending',
+              createdAt: draft.createdAt,
+            ),
+          );
+      await _load();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
+    final s = ref.watch(appStringsProvider);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Offline Drafts'),
+        title: Text(s.offlineDrafts),
         actions: [
           if (_drafts.isNotEmpty)
             IconButton(
@@ -99,16 +184,26 @@ class _OfflineDraftsScreenState extends ConsumerState<OfflineDraftsScreen> {
                               ? '${d.category} • Error: ${d.lastError}'
                               : '${d.category} • Pending upload',
                         ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete_outline),
-                          onPressed: () async {
-                            if (d.id != null) {
-                              await ref
-                                  .read(issuesRepositoryProvider)
-                                  .deleteOfflineDraft(d.id!);
-                              _load();
-                            }
-                          },
+                        trailing: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            IconButton(
+                              icon: const Icon(Icons.edit_outlined),
+                              tooltip: s.editDraft,
+                              onPressed: () => _editDraft(d),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.delete_outline),
+                              onPressed: () async {
+                                if (d.id != null) {
+                                  await ref
+                                      .read(issuesRepositoryProvider)
+                                      .deleteOfflineDraft(d.id!);
+                                  _load();
+                                }
+                              },
+                            ),
+                          ],
                         ),
                       ),
                     );

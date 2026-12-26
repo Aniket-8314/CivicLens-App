@@ -6,6 +6,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_strings.dart';
+import '../../../core/widgets/slow_load_notice.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../issues/data/issues_repository.dart';
 import '../data/analytics_repository.dart';
@@ -96,7 +97,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? const Center(child: SlowLoadNotice())
           : _error != null || summary == null
               ? Center(child: Text(_error ?? 'No analytics available.'))
               : RefreshIndicator(

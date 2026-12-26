@@ -69,7 +69,8 @@ final dioProvider = Provider<Dio>((ref) {
   return dio;
 });
 
-/// Extracts a readable error message from FastAPI's `{"detail": ...}` responses.
+/// Extracts a readable, public-safe error message from API responses.
+/// Never leaks raw SQL errors, stack traces, or internal details on HTTP 5xx.
 String parseApiError(Object error, {String fallback = 'Something went wrong.'}) {
   if (error is DioException) {
     if (error.type == DioExceptionType.connectionTimeout ||
@@ -77,10 +78,37 @@ String parseApiError(Object error, {String fallback = 'Something went wrong.'}) 
         error.type == DioExceptionType.connectionError) {
       return 'No internet or server unreachable.';
     }
+
+    final statusCode = error.response?.statusCode ?? 0;
+    if (statusCode >= 500) {
+      return 'Server is temporarily unavailable. Please try again in a moment.';
+    }
+    if (statusCode == 429) {
+      final retryAfter = error.response?.headers.value('retry-after');
+      return retryAfter != null && retryAfter.isNotEmpty
+          ? 'Too many requests. Please wait ${retryAfter}s and try again.'
+          : 'Too many requests. Please wait a moment and try again.';
+    }
+    if (statusCode == 403) {
+      return 'Access denied. Please check your permissions and try again.';
+    }
+    if (statusCode == 401) {
+      return 'Authentication required. Please sign in and try again.';
+    }
+
     final data = error.response?.data;
     if (data is Map<String, dynamic>) {
       final detail = data['detail'];
-      if (detail is String && detail.isNotEmpty) return detail;
+      if (detail is String && detail.isNotEmpty) {
+        // Extra safety net: never show raw SQL or Python tracebacks to users.
+        final lower = detail.toLowerCase();
+        if (lower.contains('select ') ||
+            lower.contains('operationalerror') ||
+            lower.contains('traceback')) {
+          return 'Server is temporarily unavailable. Please try again in a moment.';
+        }
+        return detail;
+      }
       if (detail is List && detail.isNotEmpty) {
         final first = detail.first;
         if (first is Map && first['msg'] is String) {
@@ -88,15 +116,7 @@ String parseApiError(Object error, {String fallback = 'Something went wrong.'}) 
         }
       }
     }
-    if (error.response?.statusCode == 403) {
-      return 'Access denied. Please check your permissions and try again.';
-    }
-    if (error.response?.statusCode == 401) {
-      return 'Authentication required. Please sign in and try again.';
-    }
-    if ((error.response?.statusCode ?? 0) >= 500) {
-      return 'Server is temporarily unavailable. Please try again shortly.';
-    }
+
     if (error.type == DioExceptionType.unknown &&
         error.message != null &&
         error.message!.isNotEmpty) {

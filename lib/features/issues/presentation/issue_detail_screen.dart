@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/network/api_client.dart';
@@ -10,12 +11,14 @@ import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_strings.dart';
 import '../../../core/utils/image_utils.dart';
 import '../../../core/utils/sla_utils.dart';
+import '../../../core/widgets/slow_load_notice.dart';
 import '../../auth/models/user_model.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../data/issues_repository.dart';
 import '../models/issue_models.dart';
 import 'widgets/before_after_slider.dart';
 import 'widgets/civic_image.dart';
+import 'widgets/photo_viewer_screen.dart';
 
 /// Complete Issue Detail screen mirroring `IssueDetailModal.jsx` + mobile polish:
 /// - Interactive Before / After photo slider
@@ -77,6 +80,51 @@ class _IssueDetailScreenState extends ConsumerState<IssueDetailScreen> {
       if (mounted) setState(() => _error = parseApiError(e));
     } finally {
       if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _shareIssue(IssueModel issue) async {
+    final mapsLink = 'https://www.google.com/maps/search/?api=1&query=${issue.latitude},${issue.longitude}';
+    final text = 'CivicLens #${issue.id}: ${issue.title}\n'
+        'Category: ${issue.category} | Status: ${issue.status}\n'
+        '${issue.landmark != null && issue.landmark!.isNotEmpty ? 'Landmark: ${issue.landmark}\n' : ''}'
+        'Location: $mapsLink';
+    await Share.share(text, subject: 'CivicLens Issue #${issue.id}');
+  }
+
+  Future<void> _flagIssue(IssueModel issue) async {
+    final reasonCtrl = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Flag / Report Spam'),
+        content: TextField(
+          controller: reasonCtrl,
+          maxLines: 2,
+          decoration: const InputDecoration(
+            hintText: 'Reason (spam, duplicate, offensive content...)',
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Flag')),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    final reason = reasonCtrl.text.trim().isEmpty ? 'Flagged for moderation review' : reasonCtrl.text.trim();
+    if (ref.read(authProvider).isLoggedIn) {
+      try {
+        final created = await ref
+            .read(issuesRepositoryProvider)
+            .addComment(issue.id, '[FLAGGED] $reason');
+        if (mounted) setState(() => _comments.add(created));
+      } catch (_) {}
+    }
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Thank you — this issue has been flagged for review.')),
+      );
     }
   }
 
@@ -357,16 +405,27 @@ class _IssueDetailScreenState extends ConsumerState<IssueDetailScreen> {
       appBar: AppBar(
         title: Text(issue == null ? 'Issue Details' : 'Issue #${issue.id}'),
         actions: [
-          if (issue != null)
+          if (issue != null) ...[
+            IconButton(
+              icon: const Icon(Icons.share_rounded),
+              tooltip: s.shareIssue,
+              onPressed: () => _shareIssue(issue),
+            ),
             IconButton(
               icon: const Icon(Icons.directions_rounded),
               tooltip: 'Open in Google Maps',
               onPressed: () => _openDirections(issue),
             ),
+            IconButton(
+              icon: const Icon(Icons.flag_outlined),
+              tooltip: s.flagIssue,
+              onPressed: () => _flagIssue(issue),
+            ),
+          ],
         ],
       ),
       body: _loading
-          ? const Center(child: CircularProgressIndicator())
+          ? Center(child: SlowLoadNotice(message: s.wakingServer))
           : _error != null || issue == null
               ? Center(child: Text(_error ?? 'Issue not found.'))
               : RefreshIndicator(
@@ -376,24 +435,52 @@ class _IssueDetailScreenState extends ConsumerState<IssueDetailScreen> {
                     children: [
                       if (_busy) const LinearProgressIndicator(),
                       if (issue.imageUrl != null && issue.proofImageUrl != null) ...[
-                        Text(
-                          s.beforeAfter,
-                          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                                fontWeight: FontWeight.w800,
+                        Row(
+                          children: [
+                            Text(
+                              s.beforeAfter,
+                              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                            ),
+                            const Spacer(),
+                            TextButton(
+                              onPressed: () => PhotoViewerScreen.open(
+                                context,
+                                issue.imageUrl!,
+                                title: 'Before Photo',
                               ),
+                              child: const Text('Zoom Before'),
+                            ),
+                            TextButton(
+                              onPressed: () => PhotoViewerScreen.open(
+                                context,
+                                issue.proofImageUrl!,
+                                title: 'After Photo',
+                              ),
+                              child: const Text('Zoom After'),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 8),
+                        const SizedBox(height: 6),
                         BeforeAfterSlider(
                           beforeUrl: issue.imageUrl!,
                           afterUrl: issue.proofImageUrl!,
                         ),
                       ] else if (issue.imageUrl != null)
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(14),
-                          child: CivicImage(
-                            pathOrUrl: issue.imageUrl!,
-                            height: 220,
-                            fit: BoxFit.cover,
+                        GestureDetector(
+                          onTap: () => PhotoViewerScreen.open(
+                            context,
+                            issue.imageUrl!,
+                            title: 'Issue Photo',
+                          ),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(14),
+                            child: CivicImage(
+                              pathOrUrl: issue.imageUrl!,
+                              height: 220,
+                              fit: BoxFit.cover,
+                            ),
                           ),
                         ),
                       const SizedBox(height: 14),

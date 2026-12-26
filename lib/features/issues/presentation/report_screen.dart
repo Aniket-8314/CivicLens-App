@@ -16,6 +16,7 @@ import '../../../core/utils/app_strings.dart';
 import '../../../core/utils/image_utils.dart';
 import '../../../core/utils/location_utils.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../map/presentation/widgets/place_search_bar.dart';
 import '../data/issues_repository.dart';
 import '../models/issue_models.dart';
 
@@ -35,6 +36,7 @@ class ReportScreen extends ConsumerStatefulWidget {
 
 class _ReportScreenState extends ConsumerState<ReportScreen> {
   final _formKey = GlobalKey<FormState>();
+  final _mapController = MapController();
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _landmarkCtrl = TextEditingController();
@@ -69,16 +71,20 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
   Future<void> _pickPhoto(ImageSource source) async {
     final picked = await ImagePicker().pickImage(source: source);
     if (picked == null) return;
-    final compressed = await ImageUtils.compressAndStripExif(
-      File(picked.path),
-      savePermanently: true, // Safe if saved offline!
-    );
-    setState(() {
-      _imageFile = compressed;
-      _error = null;
-    });
-    if (ref.read(authProvider).isLoggedIn) {
-      await _runAiDetect();
+    try {
+      final compressed = await ImageUtils.compressAndStripExif(
+        File(picked.path),
+        savePermanently: true, // Safe if saved offline!
+      );
+      setState(() {
+        _imageFile = compressed;
+        _error = null;
+      });
+      if (ref.read(authProvider).isLoggedIn) {
+        await _runAiDetect();
+      }
+    } catch (e) {
+      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     }
   }
 
@@ -152,6 +158,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
           _landmarkCtrl.text = loc.suggestedLandmark!;
         }
       });
+      _mapController.move(LatLng(loc.latitude, loc.longitude), 15);
     } catch (e) {
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -296,7 +303,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                 Expanded(
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.camera_alt_outlined),
-                    label: const Text('Camera'),
+                    label: Text(s.camera),
                     onPressed: () => _pickPhoto(ImageSource.camera),
                   ),
                 ),
@@ -304,7 +311,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                 Expanded(
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.photo_library_outlined),
-                    label: const Text('Gallery'),
+                    label: Text(s.gallery),
                     onPressed: () => _pickPhoto(ImageSource.gallery),
                   ),
                 ),
@@ -321,7 +328,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
             const SizedBox(height: 14),
             TextFormField(
               controller: _titleCtrl,
-              decoration: const InputDecoration(labelText: 'Issue Title'),
+              decoration: InputDecoration(labelText: s.issueTitle),
               validator: (v) =>
                   (v == null || v.trim().length < 3) ? 'Enter a short title' : null,
             ),
@@ -330,7 +337,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
               controller: _descCtrl,
               maxLines: 3,
               decoration: InputDecoration(
-                labelText: 'Description',
+                labelText: s.description,
                 suffixIcon: IconButton(
                   tooltip: s.voiceToReport,
                   icon: Icon(_listening ? Icons.mic_rounded : Icons.mic_none_rounded),
@@ -415,7 +422,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
             ),
             TextFormField(
               controller: _landmarkCtrl,
-              decoration: const InputDecoration(labelText: 'Landmark (Optional)'),
+              decoration: InputDecoration(labelText: s.landmark),
             ),
             if (!isLoggedIn) ...[
               const SizedBox(height: 12),
@@ -439,11 +446,26 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
               onPressed: _locating ? null : _useGps,
             ),
             const SizedBox(height: 10),
+            PlaceSearchBar(
+              hintText: 'Search place to drop pin...',
+              onPlaceSelected: (place) {
+                final target = LatLng(place.latitude, place.longitude);
+                setState(() {
+                  _pin = target;
+                  if (_landmarkCtrl.text.trim().isEmpty) {
+                    _landmarkCtrl.text = place.shortName;
+                  }
+                });
+                _mapController.move(target, 15);
+              },
+            ),
+            const SizedBox(height: 10),
             ClipRRect(
               borderRadius: BorderRadius.circular(14),
               child: SizedBox(
                 height: 200,
                 child: FlutterMap(
+                  mapController: _mapController,
                   options: MapOptions(
                     initialCenter: _pin ??
                         const LatLng(AppConfig.defaultLat, AppConfig.defaultLng),

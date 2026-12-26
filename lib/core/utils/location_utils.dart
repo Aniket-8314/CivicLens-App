@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:geocoding/geocoding.dart';
 import 'package:geolocator/geolocator.dart';
 
@@ -65,5 +67,22 @@ class LocationUtils {
       longitude: pos.longitude,
       suggestedLandmark: landmark,
     );
+  }
+
+  /// Great-circle distance in meters between two GPS coordinates (Haversine).
+  static double distanceMeters(double lat1, double lon1, double lat2, double lon2) {
+    const r = 6371000.0;
+    final phi1 = lat1 * pi / 180.0;
+    final phi2 = lat2 * pi / 180.0;
+    final dPhi = (lat2 - lat1) * pi / 180.0;
+    final dLambda = (lon2 - lon1) * pi / 180.0;
+    final a = pow(sin(dPhi / 2), 2) + cos(phi1) * cos(phi2) * pow(sin(dLambda / 2), 2);
+    return 2 * r * atan2(sqrt(a), sqrt(1 - a));
+  }
+
+  /// Formats a distance nicely for issue cards (e.g., `350 m away` / `2.4 km away`).
+  static String formatDistance(double meters) {
+    if (meters < 1000) return '${meters.round()} m away';
+    return '${(meters / 1000).toStringAsFixed(1)} km away';
   }
 }

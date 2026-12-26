@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../../core/theme/app_theme.dart';
+import '../../../../core/utils/location_utils.dart';
 import '../../../../core/utils/sla_utils.dart';
 import '../../models/issue_models.dart';
 import 'civic_image.dart';
@@ -12,12 +13,14 @@ import 'civic_image.dart';
 /// local state — it takes inputs (`issue`, `onTap`, `onUpvote`) and returns UI.
 class IssueCard extends StatelessWidget {
   final IssueModel issue;
+  final double? distanceMeters;
   final VoidCallback onTap;
   final VoidCallback onUpvote;
 
   const IssueCard({
     super.key,
     required this.issue,
+    this.distanceMeters,
     required this.onTap,
     required this.onUpvote,
   });
@@ -91,7 +94,8 @@ class IssueCard extends StatelessWidget {
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
-                  if (issue.landmark != null && issue.landmark!.trim().isNotEmpty) ...[
+                  if ((issue.landmark != null && issue.landmark!.trim().isNotEmpty) ||
+                      distanceMeters != null) ...[
                     const SizedBox(height: 8),
                     Row(
                       children: [
@@ -100,7 +104,12 @@ class IssueCard extends StatelessWidget {
                         const SizedBox(width: 4),
                         Expanded(
                           child: Text(
-                            issue.landmark!,
+                            [
+                              if (issue.landmark != null && issue.landmark!.trim().isNotEmpty)
+                                issue.landmark!.trim(),
+                              if (distanceMeters != null)
+                                LocationUtils.formatDistance(distanceMeters!),
+                            ].join(' • '),
                             style: Theme.of(context).textTheme.bodySmall,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,

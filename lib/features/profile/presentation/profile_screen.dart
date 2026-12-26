@@ -138,14 +138,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.drafts_outlined),
-                  title: const Text('Offline Draft Queue'),
+                  title: Text(s.offlineDrafts),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => context.push('/drafts'),
                 ),
                 const Divider(height: 1),
                 ListTile(
                   leading: const Icon(Icons.system_update_rounded),
-                  title: const Text('Check for Updates'),
+                  title: Text(s.checkUpdates),
                   subtitle: Text('Current: v${AppConfig.appVersion}'),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () async {

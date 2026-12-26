@@ -273,6 +273,17 @@ class IssuesRepository {
     await db.delete('offline_drafts', where: 'id = ?', whereArgs: [id]);
   }
 
+  Future<void> updateOfflineDraft(OfflineDraft draft) async {
+    if (draft.id == null) return;
+    final db = await _db.database;
+    await db.update(
+      'offline_drafts',
+      draft.toDbMap(),
+      where: 'id = ?',
+      whereArgs: [draft.id],
+    );
+  }
+
   Future<void> markDraftError(int id, String errorMessage) async {
     final db = await _db.database;
     await db.update(

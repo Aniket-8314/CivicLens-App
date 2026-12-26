@@ -1,7 +1,11 @@
+import 'package:civiclens_app/core/network/api_client.dart';
+import 'package:civiclens_app/core/utils/location_utils.dart';
+import 'package:civiclens_app/core/utils/place_search.dart';
 import 'package:civiclens_app/core/utils/sla_utils.dart';
 import 'package:civiclens_app/core/utils/update_checker.dart';
 import 'package:civiclens_app/features/auth/models/user_model.dart';
 import 'package:civiclens_app/features/issues/models/issue_models.dart';
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -106,6 +110,55 @@ void main() {
       expect(UpdateChecker.isNewerVersion('1.2.1', '1.2.2'), true);
       expect(UpdateChecker.isNewerVersion('1.2.1', 'v1.2.1'), false);
       expect(UpdateChecker.isNewerVersion('1.3.0', 'v1.2.9'), false);
+    });
+  });
+
+  group('PlaceSuggestion', () {
+    test('parses Nominatim place result safely', () {
+      final place = PlaceSuggestion.fromNominatimJson({
+        'name': 'Gandhi Maidan',
+        'display_name': 'Gandhi Maidan, Patna, Bihar, India',
+        'lat': '25.6184',
+        'lon': '85.1445',
+      });
+      expect(place.shortName, 'Gandhi Maidan');
+      expect(place.latitude, closeTo(25.6184, 0.0001));
+      expect(place.longitude, closeTo(85.1445, 0.0001));
+    });
+  });
+
+  group('LocationUtils & error safety', () {
+    test('distanceMeters and formatDistance format nicely', () {
+      final d = LocationUtils.distanceMeters(25.5358, 84.8511, 25.5380, 84.8528);
+      expect(d, greaterThan(200));
+      expect(d, lessThan(400));
+      expect(LocationUtils.formatDistance(350), '350 m away');
+      expect(LocationUtils.formatDistance(2400), '2.4 km away');
+    });
+
+    test('parseApiError masks HTTP 500 SQL leaks and handles 429', () {
+      final req = RequestOptions(path: '/test');
+      final err500 = DioException(
+        requestOptions: req,
+        response: Response(
+          requestOptions: req,
+          statusCode: 500,
+          data: {'detail': 'SELECT signing_secret FROM workspaces OperationalError'},
+        ),
+      );
+      expect(parseApiError(err500), isNot(contains('signing_secret')));
+
+      final err429 = DioException(
+        requestOptions: req,
+        response: Response(
+          requestOptions: req,
+          statusCode: 429,
+          headers: Headers.fromMap({
+            'retry-after': ['30'],
+          }),
+        ),
+      );
+      expect(parseApiError(err429), contains('30s'));
     });
   });
 }
