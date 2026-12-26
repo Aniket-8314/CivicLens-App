@@ -1,0 +1,82 @@
+name: civiclens_app
+description: CivicLens Android app (Flutter + Dart) connected to the CivicLens FastAPI backend.
+publish_to: "none"
+
+# Versioning format: MAJOR.MINOR.PATCH+BUILD_NUMBER
+# When releasing an update on Android, ALWAYS keep the same applicationId
+# ("com.civiclens.app") and signing keystore, and increment BUILD_NUMBER (+2, +3...)
+# so Android upgrades in-place without deleting user data or offline drafts.
+version: 1.2.1+4
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_localizations:
+    sdk: flutter
+
+  # State management (like React Context + TanStack Query combined)
+  flutter_riverpod: ^2.5.1
+
+  # HTTP client (like Axios, with interceptors & timeouts)
+  dio: ^5.4.3+1
+
+  # Navigation & deep links (like React Router)
+  go_router: ^14.2.0
+
+  # Secure token storage (Android EncryptedSharedPreferences / Keystore)
+  flutter_secure_storage: ^9.2.2
+
+  # Simple key-value preferences (language, dark mode, app version tracking)
+  shared_preferences: ^2.2.3
+
+  # Persistent SQLite database with safe schema migrations across app updates
+  sqflite: ^2.3.3+1
+  path: ^1.9.0
+  path_provider: ^2.1.3
+
+  # Network status detection for offline draft queue & sync
+  connectivity_plus: ^6.0.3
+
+  # Interactive OpenStreetMap (Flutter equivalent of React Leaflet)
+  flutter_map: ^7.0.2
+  flutter_map_marker_cluster: ^1.3.6
+  latlong2: ^0.9.1
+
+  # Charts (Flutter equivalent of Recharts)
+  fl_chart: ^0.68.0
+
+  # Camera / Gallery + EXIF-stripping compression
+  image_picker: ^1.1.2
+  flutter_image_compress: ^2.3.0
+
+  # GPS location + reverse geocoding for landmarks
+  geolocator: ^12.0.0
+  geocoding: ^3.0.0
+
+  # Localization formatting (dates, numbers, EN/HI)
+  intl: ^0.20.3
+
+  # Open external apps (Google Maps directions, mail, Telegram) + Share CSV
+  url_launcher: ^6.3.0
+  share_plus: ^10.0.0
+
+  # Native Android polish: Biometric lock for staff accounts
+  local_auth: ^2.2.0
+
+  # Smooth cached network images for issue photos
+  cached_network_image: ^3.3.1
+
+  # Voice-to-report (EN / HI speech recognition)
+  speech_to_text: ^7.0.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^4.0.0
+
+flutter:
+  uses-material-design: true
+  generate: true
