@@ -6,7 +6,7 @@ publish_to: "none"
 # When releasing an update on Android, ALWAYS keep the same applicationId
 # ("com.civiclens.app") and signing keystore, and increment BUILD_NUMBER (+2, +3...)
 # so Android upgrades in-place without deleting user data or offline drafts.
-version: 1.2.1+4
+version: 1.3.0+5
 
 environment:
   sdk: ">=3.3.0 <4.0.0"

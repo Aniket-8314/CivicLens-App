@@ -49,6 +49,12 @@ class UpdateChecker {
     return false;
   }
 
+  /// Accepts only strict `https://` download URLs from release metadata.
+  static bool isSafeHttpsUrl(String url) {
+    final uri = Uri.tryParse(url.trim());
+    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
+  }
+
   static Future<UpdateInfo?> checkForUpdate({String? repoOverride}) async {
     final repo = (repoOverride ?? AppConfig.updateRepo).trim();
     if (repo.isEmpty || !repo.contains('/')) return null;
@@ -77,7 +83,7 @@ class UpdateChecker {
           break;
         }
       }
-      if (downloadUrl.isEmpty) return null;
+      if (!isSafeHttpsUrl(downloadUrl)) return null;
 
       return UpdateInfo(
         latestVersion: tag.replaceFirst(RegExp(r'^[vV]'), ''),
@@ -109,9 +115,11 @@ class UpdateChecker {
             label: const Text('Download'),
             onPressed: () async {
               Navigator.pop(context);
-              final uri = Uri.tryParse(info.downloadUrl);
-              if (uri != null) {
-                await launchUrl(uri, mode: LaunchMode.externalApplication);
+              if (isSafeHttpsUrl(info.downloadUrl)) {
+                await launchUrl(
+                  Uri.parse(info.downloadUrl),
+                  mode: LaunchMode.externalApplication,
+                );
               }
             },
           ),

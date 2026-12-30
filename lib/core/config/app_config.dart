@@ -14,8 +14,8 @@ class AppConfig {
   static const String androidPackageId = 'com.civiclens.app';
 
   /// Matches `version` in pubspec.yaml — always bump `+BUILD_NUMBER` on updates.
-  static const String appVersion = '1.2.1';
-  static const int buildNumber = 4;
+  static const String appVersion = '1.3.0';
+  static const int buildNumber = 5;
 
   /// Incremented only when local SharedPreferences structure changes.
   static const int prefsSchemaVersion = 1;

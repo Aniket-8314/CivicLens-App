@@ -114,6 +114,16 @@ void main() {
       expect(UpdateChecker.isNewerVersion('1.2.1', 'v1.2.1'), false);
       expect(UpdateChecker.isNewerVersion('1.3.0', 'v1.2.9'), false);
     });
+
+    test('accepts only strict https release download URLs', () {
+      expect(
+        UpdateChecker.isSafeHttpsUrl('https://github.com/Aniket-8314/CivicLens-App/releases/download/v1.3.0/app.apk'),
+        true,
+      );
+      expect(UpdateChecker.isSafeHttpsUrl('http://github.com/app.apk'), false);
+      expect(UpdateChecker.isSafeHttpsUrl('javascript:alert(1)'), false);
+      expect(UpdateChecker.isSafeHttpsUrl(''), false);
+    });
   });
 
   group('PlaceSuggestion', () {
