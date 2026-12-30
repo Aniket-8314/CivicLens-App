@@ -12,6 +12,10 @@ const List<String> kIssueStatuses = [
   'Resolved',
   'Reopened',
 ];
+const List<String> kFilterIssueStatuses = [
+  ...kIssueStatuses,
+  'Withdrawn',
+];
 const List<String> kLocationContexts = ['General', 'Main Road', 'School', 'Hospital'];
 
 class AssignedWorker {

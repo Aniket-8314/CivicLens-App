@@ -4,9 +4,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_strings.dart';
 import '../../../core/utils/update_checker.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../issues/data/issues_repository.dart';
+import '../../issues/models/issue_models.dart';
 
 /// Profile & Settings screen:
 /// - Shows signed-in role (`citizen`, `field_worker`, `authority`, `admin`)
@@ -25,11 +28,20 @@ class ProfileScreen extends ConsumerStatefulWidget {
 class _ProfileScreenState extends ConsumerState<ProfileScreen> {
   final _telegramCtrl = TextEditingController();
   bool _savingPrefs = false;
+  List<IssueModel> _cachedIssues = const [];
 
   @override
   void initState() {
     super.initState();
     _telegramCtrl.text = ref.read(authProvider).user?.telegramChatId ?? '';
+    _loadImpactStats();
+  }
+
+  Future<void> _loadImpactStats() async {
+    try {
+      final cached = await ref.read(issuesRepositoryProvider).loadCachedIssues();
+      if (mounted) setState(() => _cachedIssues = cached);
+    } catch (_) {}
   }
 
   @override
@@ -103,6 +115,59 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
             ),
           ),
           const SizedBox(height: 12),
+          if (auth.isLoggedIn) ...[
+            Builder(builder: (_) {
+              final uid = auth.user!.id;
+              final mine = _cachedIssues.where((i) => i.reporterId == uid).toList();
+              final reported = mine.length;
+              final upvotes = mine.fold<int>(0, (sum, i) => sum + i.upvoteCount);
+              final resolved = mine.where((i) => i.status == 'Resolved').length;
+              final badges = <String>[
+                if (reported >= 1) 'First Reporter',
+                if (reported >= 3) 'Neighborhood Watch',
+                if (upvotes >= 10) 'Civic Hero',
+                if (resolved >= 1) 'Problem Solver',
+              ];
+              return Card(
+                margin: const EdgeInsets.only(bottom: 12),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Community Impact',
+                        style: TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceAround,
+                        children: [
+                          _ImpactStat('Reported', '$reported', AppTheme.accentBlue),
+                          _ImpactStat('Upvotes', '$upvotes', AppTheme.warningAmber),
+                          _ImpactStat('Resolved', '$resolved', AppTheme.successGreen),
+                        ],
+                      ),
+                      if (badges.isNotEmpty) ...[
+                        const SizedBox(height: 10),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: badges
+                              .map((b) => Chip(
+                                    avatar: const Icon(Icons.military_tech_rounded,
+                                        size: 16, color: AppTheme.accentBlue),
+                                    label: Text(b, style: const TextStyle(fontSize: 11)),
+                                  ))
+                              .toList(),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              );
+            }),
+          ],
           Card(
             child: Column(
               children: [
@@ -233,6 +298,26 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _ImpactStat extends StatelessWidget {
+  final String label;
+  final String value;
+  final Color color;
+  const _ImpactStat(this.label, this.value, this.color);
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      children: [
+        Text(
+          value,
+          style: TextStyle(fontSize: 20, fontWeight: FontWeight.w900, color: color),
+        ),
+        Text(label, style: Theme.of(context).textTheme.bodySmall),
+      ],
     );
   }
 }

@@ -11,12 +11,16 @@ class CivicImage extends StatelessWidget {
   final double? height;
   final double? width;
 
+  /// Optional decode target to keep scrolling smooth & cut RAM usage on feeds.
+  final int? memCacheWidth;
+
   const CivicImage({
     super.key,
     required this.pathOrUrl,
     this.fit = BoxFit.cover,
     this.height,
     this.width,
+    this.memCacheWidth = 900,
   });
 
   bool get _isRemote =>
@@ -30,6 +34,8 @@ class CivicImage extends StatelessWidget {
         fit: fit,
         height: height,
         width: width,
+        memCacheWidth: memCacheWidth,
+        fadeInDuration: const Duration(milliseconds: 180),
         placeholder: (_, __) => Container(
           height: height,
           width: width,

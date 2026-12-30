@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../../../core/utils/place_search.dart';
 
@@ -22,16 +23,38 @@ class PlaceSearchBar extends StatefulWidget {
 
 class _PlaceSearchBarState extends State<PlaceSearchBar> {
   final _ctrl = TextEditingController();
+  final _speech = SpeechToText();
   Timer? _debounce;
   List<PlaceSuggestion> _results = const [];
   bool _searching = false;
+  bool _listening = false;
   bool _noResults = false;
 
   @override
   void dispose() {
+    _speech.stop();
     _debounce?.cancel();
     _ctrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleVoice() async {
+    if (_listening) {
+      await _speech.stop();
+      setState(() => _listening = false);
+      return;
+    }
+    final ready = await _speech.initialize();
+    if (!ready || !mounted) return;
+    setState(() => _listening = true);
+    await _speech.listen(
+      onResult: (res) {
+        if (!mounted) return;
+        _ctrl.text = res.recognizedWords;
+        _onChanged(res.recognizedWords);
+        if (res.finalResult) setState(() => _listening = false);
+      },
+    );
   }
 
   void _onChanged(String value) {
@@ -110,12 +133,24 @@ class _PlaceSearchBarState extends State<PlaceSearchBar> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       ),
                     )
-                  : _ctrl.text.isNotEmpty
-                      ? IconButton(
-                          icon: const Icon(Icons.clear_rounded),
-                          onPressed: _clear,
-                        )
-                      : null,
+                  : Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          icon: Icon(
+                            _listening ? Icons.mic_rounded : Icons.mic_none_rounded,
+                            color: _listening ? Colors.redAccent : null,
+                          ),
+                          tooltip: 'Speak place name',
+                          onPressed: _toggleVoice,
+                        ),
+                        if (_ctrl.text.isNotEmpty)
+                          IconButton(
+                            icon: const Icon(Icons.clear_rounded),
+                            onPressed: _clear,
+                          ),
+                      ],
+                    ),
             ),
             onChanged: _onChanged,
           ),

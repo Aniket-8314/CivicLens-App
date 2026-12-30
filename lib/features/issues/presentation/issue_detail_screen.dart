@@ -1,12 +1,15 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/storage/camera_recovery.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_strings.dart';
 import '../../../core/utils/image_utils.dart';
@@ -14,6 +17,7 @@ import '../../../core/utils/sla_utils.dart';
 import '../../../core/widgets/slow_load_notice.dart';
 import '../../auth/models/user_model.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../map/providers/map_focus_provider.dart';
 import '../data/issues_repository.dart';
 import '../models/issue_models.dart';
 import 'widgets/before_after_slider.dart';
@@ -70,11 +74,13 @@ class _IssueDetailScreenState extends ConsumerState<IssueDetailScreen> {
         repo.fetchComments(widget.issueId),
       ]);
       if (mounted) {
+        final loadedIssue = results[0] as IssueModel;
         setState(() {
-          _issue = results[0] as IssueModel;
+          _issue = loadedIssue;
           _timeline = results[1] as List<TimelineEventModel>;
           _comments = results[2] as List<CommentModel>;
         });
+        _restoreRecoveredProofIfAny(loadedIssue);
       }
     } catch (e) {
       if (mounted) setState(() => _error = parseApiError(e));
@@ -171,6 +177,106 @@ class _IssueDetailScreenState extends ConsumerState<IssueDetailScreen> {
     }
   }
 
+  Future<void> _withdrawIssue(IssueModel issue) async {
+    final noteCtrl = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('Withdraw Issue?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'This hides the report from the public feed while keeping an audit record.',
+            ),
+            const SizedBox(height: 12),
+            TextField(
+              controller: noteCtrl,
+              decoration: const InputDecoration(labelText: 'Reason (optional)'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Withdraw'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(issuesRepositoryProvider).withdrawIssue(
+            issue.id,
+            note: noteCtrl.text,
+          );
+      HapticFeedback.mediumImpact();
+      await _loadAll();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Issue withdrawn.')),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(parseApiError(e))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _adminDeleteIssue(IssueModel issue) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: Text('Delete Issue #${issue.id}?'),
+        content: const Text(
+          'Admin moderation: this permanently removes the issue and its comments/timeline. This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.dangerRed),
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Delete Permanently'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    setState(() => _busy = true);
+    try {
+      await ref.read(issuesRepositoryProvider).deleteIssue(issue.id);
+      HapticFeedback.heavyImpact();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Issue #${issue.id} deleted permanently.')),
+        );
+        if (context.canPop()) context.pop();
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(parseApiError(e))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   Future<void> _confirmOrReopen({required bool reopen}) async {
     final noteCtrl = TextEditingController();
     final confirmed = await showDialog<bool>(
@@ -213,10 +319,37 @@ class _IssueDetailScreenState extends ConsumerState<IssueDetailScreen> {
     }
   }
 
-  Future<void> _openStatusUpdateSheet(IssueModel issue) async {
-    String selectedStatus = issue.status;
-    final noteCtrl = TextEditingController();
-    File? proofFile;
+  Future<void> _restoreRecoveredProofIfAny(IssueModel issue) async {
+    final recovered = ref.read(recoveredCameraProvider);
+    if (recovered == null || recovered.target != 'issue_detail') return;
+    final issueId = (recovered.formState['issue_id'] as num?)?.toInt();
+    if (issueId != issue.id) return;
+    ref.read(recoveredCameraProvider.notifier).state = null;
+
+    try {
+      final compressed = await ImageUtils.compressAndStripExif(
+        File(recovered.filePath),
+        savePermanently: true,
+      );
+      if (!mounted) return;
+      await _openStatusUpdateSheet(
+        issue,
+        initialStatus: (recovered.formState['status'] as String?) ?? issue.status,
+        initialNote: (recovered.formState['note'] as String?) ?? '',
+        initialProofFile: compressed,
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _openStatusUpdateSheet(
+    IssueModel issue, {
+    String? initialStatus,
+    String? initialNote,
+    File? initialProofFile,
+  }) async {
+    String selectedStatus = initialStatus ?? issue.status;
+    final noteCtrl = TextEditingController(text: initialNote ?? '');
+    File? proofFile = initialProofFile;
 
     await showModalBottomSheet(
       context: context,
@@ -259,13 +392,34 @@ class _IssueDetailScreenState extends ConsumerState<IssueDetailScreen> {
                 icon: const Icon(Icons.camera_alt_outlined),
                 label: Text(proofFile == null ? 'Attach Proof-of-Fix Photo' : 'Proof Photo Attached'),
                 onPressed: () async {
-                  final picked = await ImagePicker().pickImage(source: ImageSource.camera);
+                  final prefs = ref.read(sharedPreferencesProvider);
+                  await CameraRecovery.savePendingIssueDetail(
+                    prefs,
+                    issueId: issue.id,
+                    status: selectedStatus,
+                    note: noteCtrl.text,
+                  );
+                  XFile? picked;
+                  CameraRecovery.externalPickerActive = true;
+                  try {
+                    picked = await ImagePicker().pickImage(
+                      source: ImageSource.camera,
+                      maxWidth: 1600,
+                      maxHeight: 1600,
+                      imageQuality: 85,
+                    );
+                  } finally {
+                    CameraRecovery.externalPickerActive = false;
+                    await CameraRecovery.clearPending(prefs);
+                  }
                   if (picked == null) return;
                   final compressed = await ImageUtils.compressAndStripExif(
                     File(picked.path),
                     savePermanently: true,
                   );
-                  setSheetState(() => proofFile = compressed);
+                  if (sheetCtx.mounted) {
+                    setSheetState(() => proofFile = compressed);
+                  }
                 },
               ),
               const SizedBox(height: 16),
@@ -399,11 +553,40 @@ class _IssueDetailScreenState extends ConsumerState<IssueDetailScreen> {
         auth.isFieldWorker &&
         (issue.assignedToId == auth.user!.id ||
             issue.assignedWorkers.any((w) => w.id == auth.user!.id));
-    final canUpdateStatus = auth.isAuthority || isAssignedWorker;
+    final canUpdateStatus = issue != null &&
+        issue.status != 'Withdrawn' &&
+        (auth.isAuthority || isAssignedWorker);
+    final canWithdraw = isReporter &&
+        issue.status == 'Reported' &&
+        issue.assignedToId == null &&
+        issue.assignedWorkers.isEmpty;
+    final canAdminDelete = issue != null && auth.user?.isAdmin == true;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(issue == null ? 'Issue Details' : 'Issue #${issue.id}'),
+        title: GestureDetector(
+          onTap: issue == null
+              ? null
+              : () async {
+                  await Clipboard.setData(ClipboardData(text: '#${issue.id}'));
+                  HapticFeedback.lightImpact();
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('Copied Issue ID #${issue.id}')),
+                    );
+                  }
+                },
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(issue == null ? 'Issue Details' : 'Issue #${issue.id}'),
+              if (issue != null) ...[
+                const SizedBox(width: 6),
+                const Icon(Icons.copy_rounded, size: 15),
+              ],
+            ],
+          ),
+        ),
         actions: [
           if (issue != null) ...[
             IconButton(
@@ -560,17 +743,41 @@ class _IssueDetailScreenState extends ConsumerState<IssueDetailScreen> {
                                 : Icons.thumb_up_outlined),
                             label: Text('Upvote (${issue.upvoteCount})'),
                           ),
+                          OutlinedButton.icon(
+                            onPressed: () {
+                              ref.read(mapFocusProvider.notifier).focusIssue(issue);
+                              if (context.canPop()) context.pop();
+                            },
+                            icon: const Icon(Icons.map_outlined),
+                            label: Text(s.showOnMap),
+                          ),
                           if (canUpdateStatus)
                             OutlinedButton.icon(
                               onPressed: () => _openStatusUpdateSheet(issue),
                               icon: const Icon(Icons.edit_note_rounded),
                               label: const Text('Update Status'),
                             ),
-                          if (auth.isAuthority)
+                          if (auth.isAuthority && issue.status != 'Withdrawn')
                             OutlinedButton.icon(
                               onPressed: () => _openAssignCrewSheet(issue),
                               icon: const Icon(Icons.groups_rounded),
                               label: const Text('Assign Crew'),
+                            ),
+                          if (canWithdraw)
+                            OutlinedButton.icon(
+                              onPressed: () => _withdrawIssue(issue),
+                              icon: const Icon(Icons.undo_rounded),
+                              label: const Text('Withdraw'),
+                            ),
+                          if (canAdminDelete)
+                            OutlinedButton.icon(
+                              style: OutlinedButton.styleFrom(
+                                foregroundColor: AppTheme.dangerRed,
+                                side: const BorderSide(color: AppTheme.dangerRed),
+                              ),
+                              onPressed: () => _adminDeleteIssue(issue),
+                              icon: const Icon(Icons.delete_forever_rounded),
+                              label: const Text('Delete (Admin)'),
                             ),
                           if (issue.status == 'Resolved' && isReporter)
                             OutlinedButton.icon(

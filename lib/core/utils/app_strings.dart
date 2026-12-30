@@ -60,6 +60,7 @@ class AppStrings {
   String get myReports => isHindi ? 'मेरी शिकायतें' : 'My Reports';
   String get nearMe => isHindi ? 'मेरे पास' : 'Near Me';
   String get shareIssue => isHindi ? 'साझा करें' : 'Share Issue';
+  String get showOnMap => isHindi ? 'नक्शे पर देखें' : 'Show on Map';
   String get flagIssue => isHindi ? 'स्पैम रिपोर्ट करें' : 'Flag / Report Spam';
   String get editDraft => isHindi ? 'ड्राफ्ट संपादित करें' : 'Edit Draft';
   String get camera => isHindi ? 'कैमरा' : 'Camera';

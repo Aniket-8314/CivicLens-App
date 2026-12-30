@@ -2,16 +2,20 @@ import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/storage/updates_tracker.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_strings.dart';
 import '../../../core/utils/location_utils.dart';
-import '../../../core/widgets/slow_load_notice.dart';
+import '../../../core/widgets/issue_card_skeleton.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../map/providers/map_focus_provider.dart';
 import '../data/issues_repository.dart';
 import '../models/issue_models.dart';
 import 'widgets/issue_card.dart';
@@ -30,19 +34,25 @@ class FeedScreen extends ConsumerStatefulWidget {
 
 class _FeedScreenState extends ConsumerState<FeedScreen> {
   final _searchCtrl = TextEditingController();
+  final _scrollCtrl = ScrollController();
+  final _speech = SpeechToText();
   Timer? _debounce;
   StreamSubscription<List<ConnectivityResult>>? _connSub;
 
   List<IssueModel> _issues = [];
   int _draftCount = 0;
+  int _unreadUpdates = 0;
   String? _selectedCategory;
   String? _selectedStatus;
   bool _myReportsOnly = false;
+  bool _urgentOnly = false;
+  bool _listeningSearch = false;
   double? _radiusMeters; // null = All, 1000 = 1 km, 5000 = 5 km
   double? _userLat;
   double? _userLng;
   String _sort = 'priority';
   bool _loading = true;
+  bool _refreshing = false;
   bool _loadingMore = false;
   bool _hasMore = true;
   bool _showingOfflineCache = false;
@@ -52,7 +62,11 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
   @override
   void initState() {
     super.initState();
-    _loadInitial();
+    _unreadUpdates = UpdatesTrackerService.getUnreadCount(
+      ref.read(sharedPreferencesProvider),
+    );
+    _scrollCtrl.addListener(_onScroll);
+    _loadCacheThenRefresh();
     _loadDraftCount();
     _connSub = Connectivity().onConnectivityChanged.listen((results) {
       final online = results.any((r) => r != ConnectivityResult.none);
@@ -62,8 +76,133 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     });
   }
 
+  void _onScroll() {
+    if (_scrollCtrl.position.pixels >= _scrollCtrl.position.maxScrollExtent - 320 &&
+        !_loadingMore &&
+        !_loading &&
+        _hasMore) {
+      _loadMore();
+    }
+  }
+
+  Future<void> _toggleSearchVoice() async {
+    if (_listeningSearch) {
+      await _speech.stop();
+      setState(() => _listeningSearch = false);
+      return;
+    }
+    final ready = await _speech.initialize();
+    if (!ready || !mounted) return;
+    final langCode = ref.read(appSettingsProvider).languageCode;
+    setState(() => _listeningSearch = true);
+    await _speech.listen(
+      localeId: langCode == 'hi' ? 'hi_IN' : 'en_IN',
+      onResult: (res) {
+        if (!mounted) return;
+        _searchCtrl.text = res.recognizedWords;
+        _debounce?.cancel();
+        _debounce = Timer(const Duration(milliseconds: 350), _loadInitial);
+        if (res.finalResult) setState(() => _listeningSearch = false);
+      },
+    );
+  }
+
+  Future<void> _openUpdatesSheet() async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    final events = UpdatesTrackerService.getEvents(prefs);
+    await UpdatesTrackerService.markAllRead(prefs);
+    if (mounted) setState(() => _unreadUpdates = 0);
+    if (!mounted) return;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      builder: (_) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Recent Status Updates',
+                style: Theme.of(context)
+                    .textTheme
+                    .titleLarge
+                    ?.copyWith(fontWeight: FontWeight.w800),
+              ),
+              const SizedBox(height: 10),
+              if (events.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 28),
+                  child: Center(
+                    child: Text('No status changes detected yet. Pull to refresh anytime!'),
+                  ),
+                )
+              else
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 320),
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: events.length,
+                    separatorBuilder: (_, __) => const Divider(height: 1),
+                    itemBuilder: (_, i) {
+                      final ev = events[i];
+                      return ListTile(
+                        dense: true,
+                        leading: Icon(
+                          Icons.circle,
+                          size: 12,
+                          color: AppTheme.statusColor(ev.newStatus),
+                        ),
+                        title: Text(ev.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text('#${ev.issueId}: ${ev.oldStatus} → ${ev.newStatus}'),
+                        onTap: () {
+                          Navigator.pop(context);
+                          context.push('/issues/${ev.issueId}');
+                        },
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _clearAllFilters() {
+    HapticFeedback.lightImpact();
+    _searchCtrl.clear();
+    setState(() {
+      _selectedCategory = null;
+      _selectedStatus = null;
+      _myReportsOnly = false;
+      _urgentOnly = false;
+      _radiusMeters = null;
+    });
+    _loadInitial();
+  }
+
+  /// Shows cached SQLite issues immediately (<50 ms) so the Feed never feels
+  /// blank on launch, then silently refreshes fresh data from the server.
+  Future<void> _loadCacheThenRefresh() async {
+    final cached = await ref.read(issuesRepositoryProvider).loadCachedIssues();
+    if (mounted && cached.isNotEmpty) {
+      setState(() {
+        _issues = cached;
+        _loading = false;
+        _refreshing = true;
+      });
+    }
+    await _loadInitial(silentIfHasData: cached.isNotEmpty);
+  }
+
   @override
   void dispose() {
+    _speech.stop();
+    _scrollCtrl.dispose();
     _debounce?.cancel();
     _connSub?.cancel();
     _searchCtrl.dispose();
@@ -92,9 +231,13 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     }
   }
 
-  Future<void> _loadInitial() async {
+  Future<void> _loadInitial({bool silentIfHasData = false}) async {
     setState(() {
-      _loading = true;
+      if (!silentIfHasData || _issues.isEmpty) {
+        _loading = true;
+      } else {
+        _refreshing = true;
+      }
       _error = null;
       _showingOfflineCache = false;
     });
@@ -108,9 +251,16 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
             sort: _sort,
           );
       if (mounted) {
+        final unread = await UpdatesTrackerService.detectChanges(
+          ref.read(sharedPreferencesProvider),
+          items,
+          currentUserId: ref.read(authProvider).user?.id,
+        );
+        if (!mounted) return;
         setState(() {
           _issues = items;
           _hasMore = items.length >= AppConfig.pageSize;
+          _unreadUpdates = unread;
         });
       }
     } catch (e) {
@@ -127,7 +277,12 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
         }
       }
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _refreshing = false;
+        });
+      }
     }
   }
 
@@ -219,8 +374,18 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
     final s = ref.watch(appStringsProvider);
     final auth = ref.watch(authProvider);
 
+    final hasActiveFilters = _selectedCategory != null ||
+        _selectedStatus != null ||
+        _myReportsOnly ||
+        _urgentOnly ||
+        _radiusMeters != null ||
+        _searchCtrl.text.trim().isNotEmpty;
+
     final visibleIssues = _issues.where((issue) {
       if (_myReportsOnly && (auth.user == null || issue.reporterId != auth.user!.id)) {
+        return false;
+      }
+      if (_urgentOnly && issue.severity < 4 && !issue.isOverdue) {
         return false;
       }
       if (_radiusMeters != null) {
@@ -251,6 +416,36 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'Status Updates',
+            onPressed: _openUpdatesSheet,
+            icon: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(Icons.notifications_outlined),
+                if (_unreadUpdates > 0)
+                  Positioned(
+                    right: -2,
+                    top: -2,
+                    child: Container(
+                      padding: const EdgeInsets.all(3),
+                      decoration: const BoxDecoration(
+                        color: AppTheme.dangerRed,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Text(
+                        _unreadUpdates > 9 ? '9+' : '$_unreadUpdates',
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 8,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
           PopupMenuButton<String>(
             icon: const Icon(Icons.sort_rounded),
             tooltip: 'Sort',
@@ -279,8 +474,17 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
           await _loadInitial();
         },
         child: ListView(
+          controller: _scrollCtrl,
           padding: const EdgeInsets.fromLTRB(16, 8, 16, 100),
           children: [
+            if (_refreshing)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.all(Radius.circular(4)),
+                  child: LinearProgressIndicator(minHeight: 2.5),
+                ),
+              ),
             if (_showingOfflineCache)
               Container(
                 margin: const EdgeInsets.only(bottom: 10),
@@ -331,15 +535,27 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
               decoration: InputDecoration(
                 hintText: s.searchPlaceholder,
                 prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: _searchCtrl.text.isEmpty
-                    ? null
-                    : IconButton(
+                suffixIcon: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: Icon(
+                        _listeningSearch ? Icons.mic_rounded : Icons.mic_none_rounded,
+                        color: _listeningSearch ? AppTheme.dangerRed : null,
+                      ),
+                      tooltip: 'Voice search',
+                      onPressed: _toggleSearchVoice,
+                    ),
+                    if (_searchCtrl.text.isNotEmpty)
+                      IconButton(
                         icon: const Icon(Icons.clear),
                         onPressed: () {
                           _searchCtrl.clear();
                           _loadInitial();
                         },
                       ),
+                  ],
+                ),
               ),
               onChanged: (_) {
                 _debounce?.cancel();
@@ -351,6 +567,24 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
+                  FilterChip(
+                    avatar: const Icon(Icons.local_fire_department_outlined, size: 16),
+                    label: const Text('Urgent', style: TextStyle(fontSize: 12)),
+                    selected: _urgentOnly,
+                    onSelected: (sel) {
+                      HapticFeedback.lightImpact();
+                      setState(() => _urgentOnly = sel);
+                    },
+                  ),
+                  const SizedBox(width: 6),
+                  if (hasActiveFilters) ...[
+                    ActionChip(
+                      avatar: const Icon(Icons.filter_alt_off_rounded, size: 15),
+                      label: const Text('Clear all', style: TextStyle(fontSize: 12)),
+                      onPressed: _clearAllFilters,
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                   FilterChip(
                     label: const Text('All'),
                     selected: _selectedCategory == null,
@@ -405,7 +639,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                     onSelected: (sel) => _setRadiusFilter(sel ? 5000 : null),
                   ),
                   const SizedBox(width: 6),
-                  ...kIssueStatuses.map(
+                  ...kFilterIssueStatuses.map(
                     (st) => Padding(
                       padding: const EdgeInsets.only(right: 6),
                       child: ChoiceChip(
@@ -423,10 +657,7 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
             ),
             const SizedBox(height: 12),
             if (_loading)
-              Padding(
-                padding: const EdgeInsets.all(40),
-                child: Center(child: SlowLoadNotice(message: s.wakingServer)),
-              )
+              const IssueCardSkeletonList(count: 4)
             else if (_error != null)
               Padding(
                 padding: const EdgeInsets.all(24),
@@ -440,8 +671,36 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
               )
             else if (visibleIssues.isEmpty)
               Padding(
-                padding: const EdgeInsets.all(48),
-                child: Center(child: Text(s.noMatchingIssues)),
+                padding: const EdgeInsets.symmetric(vertical: 42, horizontal: 20),
+                child: Column(
+                  children: [
+                    Icon(
+                      hasActiveFilters
+                          ? Icons.search_off_rounded
+                          : Icons.check_circle_outline_rounded,
+                      size: 48,
+                      color: Theme.of(context).hintColor,
+                    ),
+                    const SizedBox(height: 10),
+                    Text(
+                      s.noMatchingIssues,
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 12),
+                    if (hasActiveFilters)
+                      OutlinedButton.icon(
+                        icon: const Icon(Icons.filter_alt_off_rounded),
+                        label: const Text('Clear Filters'),
+                        onPressed: _clearAllFilters,
+                      )
+                    else
+                      ElevatedButton.icon(
+                        icon: const Icon(Icons.add_a_photo_rounded),
+                        label: Text(s.reportNewIssue),
+                        onPressed: () => context.push('/report'),
+                      ),
+                  ],
+                ),
               )
             else ...[
               ...visibleIssues.map(
@@ -453,6 +712,8 @@ class _FeedScreenState extends ConsumerState<FeedScreen> {
                     _loadInitial();
                   },
                   onUpvote: () => _toggleUpvote(issue),
+                  onShowOnMap: () =>
+                      ref.read(mapFocusProvider.notifier).focusIssue(issue),
                 ),
               ),
               if (_hasMore)

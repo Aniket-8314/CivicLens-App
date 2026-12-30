@@ -223,6 +223,17 @@ class IssuesRepository {
     return IssueModel.fromJson(res.data as Map<String, dynamic>);
   }
 
+  Future<IssueModel> withdrawIssue(int issueId, {String? note}) async {
+    final res = await _dio.post('/issues/$issueId/withdraw', data: {
+      if (note != null && note.trim().isNotEmpty) 'note': note.trim(),
+    });
+    return IssueModel.fromJson(res.data as Map<String, dynamic>);
+  }
+
+  Future<void> deleteIssue(int issueId) async {
+    await _dio.delete('/issues/$issueId');
+  }
+
   Future<List<TimelineEventModel>> fetchTimeline(int issueId) async {
     final res = await _dio.get('/issues/$issueId/timeline');
     final list = (res.data as List?) ?? const [];

@@ -129,6 +129,8 @@ class AppTheme {
         return infoIndigo;
       case 'Reopened':
         return reopenOrange;
+      case 'Withdrawn':
+        return const Color(0xFF64748B);
       case 'Reported':
       default:
         return dangerRed;

@@ -4,11 +4,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:local_auth/local_auth.dart';
 
 import 'core/config/app_config.dart';
+import 'core/network/api_client.dart';
 import 'core/router/app_router.dart';
+import 'core/storage/camera_recovery.dart';
 import 'core/theme/app_theme.dart';
 import 'core/utils/app_strings.dart';
 import 'core/utils/update_checker.dart';
 import 'features/auth/providers/auth_provider.dart';
+import 'features/onboarding/onboarding_screen.dart';
 
 class CivicLensApp extends ConsumerStatefulWidget {
   final bool justUpdated;
@@ -23,11 +26,14 @@ class _CivicLensAppState extends ConsumerState<CivicLensApp>
   final _messengerKey = GlobalKey<ScaffoldMessengerState>();
   bool _biometricInFlight = false;
   bool _locked = false;
+  bool _showOnboarding = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final prefs = ref.read(sharedPreferencesProvider);
+    _showOnboarding = !(prefs.getBool('has_seen_onboarding') ?? false);
     if (widget.justUpdated) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         _messengerKey.currentState?.showSnackBar(
@@ -41,6 +47,23 @@ class _CivicLensAppState extends ConsumerState<CivicLensApp>
     }
     _maybeLockForStaff();
     _checkForAppUpdate();
+    _warmUpBackend();
+  }
+
+  /// Silent background ping to wake up free-tier cloud hosting while the user
+  /// browses cached Feed issues.
+  Future<void> _warmUpBackend() async {
+    if (AppConfig.apiBaseUrl.trim().isEmpty) return;
+    try {
+      await ref.read(dioProvider).get('/health');
+    } catch (_) {
+      // Best-effort silent warm-up; ignore offline or timeout errors.
+    }
+  }
+
+  Future<void> _completeOnboarding() async {
+    await ref.read(sharedPreferencesProvider).setBool('has_seen_onboarding', true);
+    if (mounted) setState(() => _showOnboarding = false);
   }
 
   @override
@@ -56,7 +79,7 @@ class _CivicLensAppState extends ConsumerState<CivicLensApp>
     if (!settings.biometricLockEnabled || !auth.isStaff) return;
 
     if (state == AppLifecycleState.paused) {
-      if (mounted && !_biometricInFlight) {
+      if (mounted && !_biometricInFlight && !CameraRecovery.externalPickerActive) {
         setState(() => _locked = true);
       }
     } else if (state == AppLifecycleState.resumed && _locked) {
@@ -122,6 +145,9 @@ class _CivicLensAppState extends ConsumerState<CivicLensApp>
       ],
       routerConfig: router,
       builder: (context, child) {
+        if (_showOnboarding) {
+          return OnboardingScreen(onComplete: _completeOnboarding);
+        }
         if (_locked) {
           return Scaffold(
             body: Center(

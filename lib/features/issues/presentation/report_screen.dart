@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_map/flutter_map.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -11,12 +12,14 @@ import 'package:speech_to_text/speech_to_text.dart';
 
 import '../../../core/config/app_config.dart';
 import '../../../core/network/api_client.dart';
+import '../../../core/storage/camera_recovery.dart';
 import '../../../core/theme/app_theme.dart';
 import '../../../core/utils/app_strings.dart';
 import '../../../core/utils/image_utils.dart';
 import '../../../core/utils/location_utils.dart';
 import '../../auth/providers/auth_provider.dart';
 import '../../map/presentation/widgets/place_search_bar.dart';
+import '../../map/presentation/widgets/user_location_marker.dart';
 import '../data/issues_repository.dart';
 import '../models/issue_models.dart';
 
@@ -34,9 +37,11 @@ class ReportScreen extends ConsumerStatefulWidget {
   ConsumerState<ReportScreen> createState() => _ReportScreenState();
 }
 
-class _ReportScreenState extends ConsumerState<ReportScreen> {
+class _ReportScreenState extends ConsumerState<ReportScreen>
+    with TickerProviderStateMixin {
   final _formKey = GlobalKey<FormState>();
   final _mapController = MapController();
+  AnimationController? _cameraAnim;
   final _titleCtrl = TextEditingController();
   final _descCtrl = TextEditingController();
   final _landmarkCtrl = TextEditingController();
@@ -47,6 +52,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
   int _severity = 3;
   String _locationContext = 'General';
   LatLng? _pin;
+  LatLng? _myLocation;
   File? _imageFile;
   AiAnalyzeResult? _aiResult;
   List<DuplicateCandidate> _duplicates = [];
@@ -59,7 +65,40 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
   String? _error;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _restoreRecoveredCameraIfAny());
+  }
+
+  Future<void> _restoreRecoveredCameraIfAny() async {
+    final recovered = ref.read(recoveredCameraProvider);
+    if (recovered == null || recovered.target != 'report' || !mounted) return;
+    ref.read(recoveredCameraProvider.notifier).state = null;
+
+    final data = recovered.formState;
+    if (data.isNotEmpty) {
+      _titleCtrl.text = (data['title'] as String?) ?? '';
+      _descCtrl.text = (data['description'] as String?) ?? '';
+      _landmarkCtrl.text = (data['landmark'] as String?) ?? '';
+      _contactCtrl.text = (data['contact'] as String?) ?? '';
+      _category = (data['category'] as String?) ?? _category;
+      _severity = (data['severity'] as num?)?.toInt() ?? _severity;
+      _locationContext = (data['location_context'] as String?) ?? _locationContext;
+      final lat = (data['lat'] as num?)?.toDouble();
+      final lng = (data['lng'] as num?)?.toDouble();
+      if (lat != null && lng != null) {
+        _pin = LatLng(lat, lng);
+        try {
+          _mapController.move(_pin!, 16);
+        } catch (_) {}
+      }
+    }
+    await _processPickedPath(recovered.filePath, restoredFromKill: true);
+  }
+
+  @override
   void dispose() {
+    _cameraAnim?.dispose();
     _speech.stop();
     _titleCtrl.dispose();
     _descCtrl.dispose();
@@ -68,23 +107,90 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
     super.dispose();
   }
 
+  void _animatedMove(LatLng dest, double destZoom) {
+    _cameraAnim?.dispose();
+    final camera = _mapController.camera;
+    final latTween = Tween<double>(begin: camera.center.latitude, end: dest.latitude);
+    final lngTween = Tween<double>(begin: camera.center.longitude, end: dest.longitude);
+    final zoomTween = Tween<double>(begin: camera.zoom, end: destZoom);
+
+    final controller = AnimationController(
+      duration: const Duration(milliseconds: 600),
+      vsync: this,
+    );
+    _cameraAnim = controller;
+    final curve = CurvedAnimation(parent: controller, curve: Curves.easeInOutCubic);
+    controller.addListener(() {
+      _mapController.move(
+        LatLng(latTween.evaluate(curve), lngTween.evaluate(curve)),
+        zoomTween.evaluate(curve),
+      );
+    });
+    controller.addStatusListener((status) {
+      if (status == AnimationStatus.completed || status == AnimationStatus.dismissed) {
+        controller.dispose();
+        if (_cameraAnim == controller) _cameraAnim = null;
+      }
+    });
+    controller.forward();
+  }
+
   Future<void> _pickPhoto(ImageSource source) async {
-    final picked = await ImagePicker().pickImage(source: source);
-    if (picked == null) return;
+    final prefs = ref.read(sharedPreferencesProvider);
+    await CameraRecovery.savePendingReport(
+      prefs,
+      title: _titleCtrl.text,
+      description: _descCtrl.text,
+      category: _category,
+      severity: _severity,
+      locationContext: _locationContext,
+      landmark: _landmarkCtrl.text,
+      contact: _contactCtrl.text,
+      lat: _pin?.latitude,
+      lng: _pin?.longitude,
+    );
+
+    XFile? picked;
+    CameraRecovery.externalPickerActive = true;
+    try {
+      picked = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1600,
+        maxHeight: 1600,
+        imageQuality: 85,
+      );
+    } finally {
+      CameraRecovery.externalPickerActive = false;
+      await CameraRecovery.clearPending(prefs);
+    }
+
+    if (picked == null || !mounted) return;
+    await _processPickedPath(picked.path);
+  }
+
+  Future<void> _processPickedPath(String path, {bool restoredFromKill = false}) async {
     try {
       final compressed = await ImageUtils.compressAndStripExif(
-        File(picked.path),
+        File(path),
         savePermanently: true, // Safe if saved offline!
       );
+      if (!mounted) return;
       setState(() {
         _imageFile = compressed;
         _error = null;
       });
+      if (restoredFromKill && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Photo restored — continue submitting your report.')),
+        );
+      }
       if (ref.read(authProvider).isLoggedIn) {
         await _runAiDetect();
       }
     } catch (e) {
-      setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
     }
   }
 
@@ -152,13 +258,15 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
     });
     try {
       final loc = await LocationUtils.getCurrentLocation();
+      final target = LatLng(loc.latitude, loc.longitude);
       setState(() {
-        _pin = LatLng(loc.latitude, loc.longitude);
+        _pin = target;
+        _myLocation = target;
         if (_landmarkCtrl.text.trim().isEmpty && loc.suggestedLandmark != null) {
           _landmarkCtrl.text = loc.suggestedLandmark!;
         }
       });
-      _mapController.move(LatLng(loc.latitude, loc.longitude), 15);
+      _animatedMove(target, 16);
     } catch (e) {
       setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
     } finally {
@@ -252,6 +360,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
         imageUrl: uploadedUrl,
       );
       if (mounted) {
+        HapticFeedback.mediumImpact();
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(content: Text('Issue reported successfully!')),
         );
@@ -456,7 +565,7 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                     _landmarkCtrl.text = place.shortName;
                   }
                 });
-                _mapController.move(target, 15);
+                _animatedMove(target, 15.5);
               },
             ),
             const SizedBox(height: 10),
@@ -477,6 +586,17 @@ class _ReportScreenState extends ConsumerState<ReportScreen> {
                       urlTemplate: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
                       userAgentPackageName: AppConfig.androidPackageId,
                     ),
+                    if (_myLocation != null)
+                      MarkerLayer(
+                        markers: [
+                          Marker(
+                            point: _myLocation!,
+                            width: 56,
+                            height: 56,
+                            child: const UserLocationMarker(),
+                          ),
+                        ],
+                      ),
                     if (_pin != null)
                       MarkerLayer(
                         markers: [

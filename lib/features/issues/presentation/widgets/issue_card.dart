@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../../../core/theme/app_theme.dart';
 import '../../../../core/utils/location_utils.dart';
@@ -16,6 +17,7 @@ class IssueCard extends StatelessWidget {
   final double? distanceMeters;
   final VoidCallback onTap;
   final VoidCallback onUpvote;
+  final VoidCallback? onShowOnMap;
 
   const IssueCard({
     super.key,
@@ -23,6 +25,7 @@ class IssueCard extends StatelessWidget {
     this.distanceMeters,
     required this.onTap,
     required this.onUpvote,
+    this.onShowOnMap,
   });
 
   @override
@@ -30,6 +33,8 @@ class IssueCard extends StatelessWidget {
     final statusColor = AppTheme.statusColor(issue.status);
     final categoryColor = AppTheme.categoryColor(issue.category);
     final slaText = SlaUtils.formatRemaining(issue.slaDueAt, status: issue.status);
+    final isCritical = issue.severity >= 5 &&
+        (issue.locationContext == 'Hospital' || issue.locationContext == 'School');
 
     return Card(
       margin: const EdgeInsets.only(bottom: 12),
@@ -62,6 +67,14 @@ class IssueCard extends StatelessWidget {
                       ),
                       const SizedBox(width: 6),
                       _Pill(label: issue.status, color: statusColor),
+                      if (isCritical) ...[
+                        const SizedBox(width: 6),
+                        const _Pill(
+                          label: 'CRITICAL',
+                          color: AppTheme.dangerRed,
+                          icon: Icons.priority_high_rounded,
+                        ),
+                      ],
                       const Spacer(),
                       if (issue.isOverdue)
                         const Icon(Icons.warning_amber_rounded,
@@ -139,8 +152,33 @@ class IssueCard extends StatelessWidget {
                         style: Theme.of(context).textTheme.bodySmall,
                       ),
                       const Spacer(),
+                      if (onShowOnMap != null) ...[
+                        InkWell(
+                          onTap: () {
+                            HapticFeedback.lightImpact();
+                            onShowOnMap!();
+                          },
+                          borderRadius: BorderRadius.circular(20),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: Colors.grey.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(20),
+                            ),
+                            child: Icon(
+                              Icons.map_outlined,
+                              size: 15,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
                       InkWell(
-                        onTap: onUpvote,
+                        onTap: () {
+                          HapticFeedback.lightImpact();
+                          onUpvote();
+                        },
                         borderRadius: BorderRadius.circular(20),
                         child: Container(
                           padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

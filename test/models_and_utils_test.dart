@@ -1,4 +1,6 @@
 import 'package:civiclens_app/core/network/api_client.dart';
+import 'package:civiclens_app/core/storage/camera_recovery.dart';
+import 'package:civiclens_app/core/storage/updates_tracker.dart';
 import 'package:civiclens_app/core/utils/location_utils.dart';
 import 'package:civiclens_app/core/utils/place_search.dart';
 import 'package:civiclens_app/core/utils/sla_utils.dart';
@@ -7,6 +9,7 @@ import 'package:civiclens_app/features/auth/models/user_model.dart';
 import 'package:civiclens_app/features/issues/models/issue_models.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
   group('Forward-compatible JSON parsing', () {
@@ -159,6 +162,81 @@ void main() {
         ),
       );
       expect(parseApiError(err429), contains('30s'));
+    });
+  });
+
+  group('UpdatesTrackerService', () {
+    test('does not spam on first snapshot, detects status changes, and clears unread', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      final initial = [
+        IssueModel.fromJson({
+          'id': 10,
+          'title': 'Pothole on Main Rd',
+          'category': 'Roads',
+          'status': 'Reported',
+          'latitude': 25.5358,
+          'longitude': 84.8511,
+        }),
+      ];
+
+      final unread1 = await UpdatesTrackerService.detectChanges(prefs, initial);
+      expect(unread1, 0);
+      expect(UpdatesTrackerService.getEvents(prefs), isEmpty);
+
+      final updated = [
+        IssueModel.fromJson({
+          'id': 10,
+          'title': 'Pothole on Main Rd',
+          'category': 'Roads',
+          'status': 'In Progress',
+          'latitude': 25.5358,
+          'longitude': 84.8511,
+        }),
+      ];
+
+      final unread2 = await UpdatesTrackerService.detectChanges(prefs, updated);
+      expect(unread2, 1);
+      final events = UpdatesTrackerService.getEvents(prefs);
+      expect(events.length, 1);
+      expect(events.first.issueId, 10);
+      expect(events.first.oldStatus, 'Reported');
+      expect(events.first.newStatus, 'In Progress');
+
+      await UpdatesTrackerService.markAllRead(prefs);
+      expect(UpdatesTrackerService.getUnreadCount(prefs), 0);
+      expect(UpdatesTrackerService.getEvents(prefs).length, 1);
+    });
+  });
+
+  group('CameraRecovery', () {
+    test('persists and clears pending report form state across restarts', () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+
+      await CameraRecovery.savePendingReport(
+        prefs,
+        title: 'Broken Drain',
+        description: 'Near school gate',
+        category: 'Drainage',
+        severity: 4,
+        locationContext: 'School',
+        landmark: 'Main Gate',
+        contact: '9876543210',
+        lat: 25.5358,
+        lng: 84.8511,
+      );
+
+      final pending = CameraRecovery.readPending(prefs);
+      expect(pending, isNotNull);
+      expect(pending!['target'], 'report');
+      expect(pending['title'], 'Broken Drain');
+      expect(pending['severity'], 4);
+      expect(pending['lat'], closeTo(25.5358, 0.0001));
+
+      await CameraRecovery.clearPending(prefs);
+      expect(CameraRecovery.readPending(prefs), isNull);
     });
   });
 }

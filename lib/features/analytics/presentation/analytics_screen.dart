@@ -23,6 +23,7 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
   AnalyticsSummary? _summary;
   WeeklyDigest? _digest;
   bool _loading = true;
+  bool _digestLoading = true;
   bool _exporting = false;
   String? _error;
 
@@ -32,23 +33,31 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
     _load();
   }
 
+  /// Loads fast SQL KPIs/charts first so the screen renders immediately,
+  /// while the slower Gemini AI weekly digest finishes in the background.
   Future<void> _load() async {
     setState(() {
       _loading = true;
+      _digestLoading = true;
       _error = null;
     });
-    try {
-      final repo = ref.read(analyticsRepositoryProvider);
-      final results = await Future.wait([
-        repo.fetchSummary(),
-        repo.fetchWeeklyDigest(),
-      ]);
+    final repo = ref.read(analyticsRepositoryProvider);
+
+    // Fire AI digest independently so it never blocks KPIs & charts.
+    repo.fetchWeeklyDigest().then((digest) {
       if (mounted) {
         setState(() {
-          _summary = results[0] as AnalyticsSummary;
-          _digest = results[1] as WeeklyDigest;
+          _digest = digest;
+          _digestLoading = false;
         });
       }
+    }).catchError((_) {
+      if (mounted) setState(() => _digestLoading = false);
+    });
+
+    try {
+      final summary = await repo.fetchSummary();
+      if (mounted) setState(() => _summary = summary);
     } catch (e) {
       if (mounted) setState(() => _error = parseApiError(e));
     } finally {
@@ -105,7 +114,42 @@ class _AnalyticsScreenState extends ConsumerState<AnalyticsScreen> {
                   child: ListView(
                     padding: const EdgeInsets.all(16),
                     children: [
-                      if (digest != null)
+                      if (_digestLoading && digest == null)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 16),
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(16),
+                            gradient: const LinearGradient(
+                              colors: [AppTheme.primarySlate, Color(0xFF1E3A8A)],
+                            ),
+                          ),
+                          child: const Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'WEEKLY AUTHORITY DIGEST',
+                                style: TextStyle(
+                                  color: Color(0xFF93C5FD),
+                                  fontWeight: FontWeight.w800,
+                                  fontSize: 11,
+                                  letterSpacing: 1,
+                                ),
+                              ),
+                              SizedBox(height: 10),
+                              LinearProgressIndicator(
+                                backgroundColor: Colors.white24,
+                                color: Color(0xFF93C5FD),
+                              ),
+                              SizedBox(height: 8),
+                              Text(
+                                'Generating AI summary…',
+                                style: TextStyle(color: Colors.white70, fontSize: 12),
+                              ),
+                            ],
+                          ),
+                        )
+                      else if (digest != null)
                         Container(
                           margin: const EdgeInsets.only(bottom: 16),
                           padding: const EdgeInsets.all(16),
