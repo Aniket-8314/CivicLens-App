@@ -16,3 +16,5 @@
 -keep class com.csdcorp.speech_to_text.** { *; }
 -dontwarn com.google.errorprone.annotations.**
 -dontwarn javax.annotation.**
+# Unused Play Store deferred components referenced by Flutter engine
+-dontwarn com.google.android.play.core.**
